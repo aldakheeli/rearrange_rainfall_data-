@@ -1,0 +1,258 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0"/>
+  <title>Rainfall Excel Rearranger</title>
+  <script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
+  <style>
+    body {
+      font-family: Arial, sans-serif;
+      background: #f4f7fb;
+      margin: 0;
+      padding: 30px;
+      color: #222;
+    }
+    .container {
+      max-width: 850px;
+      margin: auto;
+      background: #fff;
+      padding: 28px;
+      border-radius: 16px;
+      box-shadow: 0 8px 25px rgba(0,0,0,0.08);
+    }
+    h1 {
+      margin-top: 0;
+      color: #1b4d89;
+    }
+    .box {
+      border: 2px dashed #9bbce0;
+      padding: 25px;
+      border-radius: 12px;
+      text-align: center;
+      background: #f9fcff;
+      margin: 20px 0;
+    }
+    input, button {
+      padding: 12px;
+      font-size: 15px;
+      border-radius: 8px;
+    }
+    input[type="number"] {
+      width: 120px;
+      border: 1px solid #ccc;
+    }
+    button {
+      border: none;
+      background: #1b4d89;
+      color: white;
+      cursor: pointer;
+      margin-top: 15px;
+    }
+    button:hover {
+      background: #153b68;
+    }
+    button:disabled {
+      background: #999;
+      cursor: not-allowed;
+    }
+    .note {
+      background: #fff8df;
+      border-left: 5px solid #e1b12c;
+      padding: 12px;
+      border-radius: 6px;
+      margin-top: 15px;
+      line-height: 1.5;
+    }
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      margin-top: 20px;
+      font-size: 14px;
+    }
+    th, td {
+      border: 1px solid #ddd;
+      padding: 8px;
+      text-align: center;
+    }
+    th {
+      background: #e9f2ff;
+    }
+    .status {
+      margin-top: 15px;
+      font-weight: bold;
+      color: #1b4d89;
+    }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <h1>Rainfall Excel Rearranger</h1>
+    <p>
+      Upload the rainfall Excel sheet arranged by months from October to September.
+      The tool will create a new file with two columns:
+      <b>Date</b> and <b>Rainfall_mm</b>. Blank cells will be converted to zero.
+    </p>
+
+    <div class="box">
+      <input type="file" id="fileInput" accept=".xlsx,.xls" />
+      <br><br>
+      <label>Water year start year:</label>
+      <input type="number" id="startYear" value="2024" />
+      <br>
+      <button id="processBtn" disabled>Process and Download Excel</button>
+      <div class="status" id="status"></div>
+    </div>
+
+    <div class="note">
+      <b>Expected layout:</b> The sheet should contain month headers such as
+      ت1، ت2، ك1، ك2، شباط، اذار، نيسان، ايار، حزيران، تموز، اب، ايلول.
+      The program searches for these month names automatically.
+    </div>
+
+    <h3>Preview</h3>
+    <table id="previewTable">
+      <thead>
+        <tr><th>Date</th><th>Rainfall_mm</th></tr>
+      </thead>
+      <tbody></tbody>
+    </table>
+  </div>
+
+<script>
+let workbook = null;
+
+const monthMap = {
+  "ت1": 10, "ت 1": 10, "تشرين الاول": 10, "تشرين الأول": 10, "اكتوبر": 10, "أكتوبر": 10,
+  "ت2": 11, "ت 2": 11, "تشرين الثاني": 11, "نوفمبر": 11,
+  "ك1": 12, "ك 1": 12, "كانون الاول": 12, "كانون الأول": 12, "ديسمبر": 12,
+  "ك2": 1, "ك 2": 1, "كانون الثاني": 1, "يناير": 1,
+  "شباط": 2, "فبراير": 2,
+  "اذار": 3, "آذار": 3, "مارس": 3,
+  "نيسان": 4, "ابريل": 4, "أبريل": 4,
+  "ايار": 5, "أيار": 5, "مايو": 5,
+  "حزيران": 6, "يونيو": 6,
+  "تموز": 7, "يوليو": 7,
+  "اب": 8, "آب": 8, "اغسطس": 8, "أغسطس": 8,
+  "ايلول": 9, "أيلول": 9, "سبتمبر": 9
+};
+
+function normalizeArabic(text) {
+  if (text === null || text === undefined) return "";
+  return String(text)
+    .trim()
+    .replace(/[إأآا]/g, "ا")
+    .replace(/ى/g, "ي")
+    .replace(/ة/g, "ه")
+    .replace(/\s+/g, " ");
+}
+
+function findMonthHeaderRow(rows) {
+  let bestRow = -1;
+  let bestCount = 0;
+
+  for (let r = 0; r < rows.length; r++) {
+    let count = 0;
+    for (let c = 0; c < rows[r].length; c++) {
+      const cell = normalizeArabic(rows[r][c]);
+      if (monthMap[cell]) count++;
+    }
+    if (count > bestCount) {
+      bestCount = count;
+      bestRow = r;
+    }
+  }
+  return bestCount >= 3 ? bestRow : -1;
+}
+
+function daysInMonth(year, month) {
+  return new Date(year, month, 0).getDate();
+}
+
+function excelDateString(year, month, day) {
+  const mm = String(month).padStart(2, "0");
+  const dd = String(day).padStart(2, "0");
+  return `${year}-${mm}-${dd}`;
+}
+
+document.getElementById("fileInput").addEventListener("change", function(e) {
+  const file = e.target.files[0];
+  if (!file) return;
+
+  const reader = new FileReader();
+  reader.onload = function(event) {
+    const data = new Uint8Array(event.target.result);
+    workbook = XLSX.read(data, { type: "array" });
+    document.getElementById("processBtn").disabled = false;
+    document.getElementById("status").textContent = "File loaded successfully.";
+  };
+  reader.readAsArrayBuffer(file);
+});
+
+document.getElementById("processBtn").addEventListener("click", function() {
+  if (!workbook) return;
+
+  const startYear = parseInt(document.getElementById("startYear").value);
+  const sheetName = workbook.SheetNames[0];
+  const sheet = workbook.Sheets[sheetName];
+  const rows = XLSX.utils.sheet_to_json(sheet, { header: 1, defval: "" });
+
+  const headerRow = findMonthHeaderRow(rows);
+  if (headerRow === -1) {
+    alert("Could not find the month header row. Please check month names.");
+    return;
+  }
+
+  const monthColumns = [];
+  rows[headerRow].forEach((value, colIndex) => {
+    const norm = normalizeArabic(value);
+    if (monthMap[norm]) {
+      monthColumns.push({ col: colIndex, month: monthMap[norm], label: value });
+    }
+  });
+
+  const output = [["Date", "Rainfall_mm"]];
+
+  monthColumns.forEach(item => {
+    const month = item.month;
+    const year = month >= 10 ? startYear : startYear + 1;
+    const maxDays = daysInMonth(year, month);
+
+    for (let day = 1; day <= maxDays; day++) {
+      const rowIndex = headerRow + 2 + (day - 1);
+      let value = "";
+
+      if (rows[rowIndex] && rows[rowIndex][item.col] !== undefined && rows[rowIndex][item.col] !== "") {
+        value = rows[rowIndex][item.col];
+      } else {
+        value = 0;
+      }
+
+      const numericValue = Number(value);
+      output.push([
+        excelDateString(year, month, day),
+        isNaN(numericValue) ? 0 : numericValue
+      ]);
+    }
+  });
+
+  const newSheet = XLSX.utils.aoa_to_sheet(output);
+  const newWorkbook = XLSX.utils.book_new();
+  XLSX.utils.book_append_sheet(newWorkbook, newSheet, "Daily Rainfall");
+
+  XLSX.writeFile(newWorkbook, `rearranged_rainfall_${startYear}_${startYear + 1}.xlsx`);
+
+  const tbody = document.querySelector("#previewTable tbody");
+  tbody.innerHTML = "";
+  output.slice(1, 11).forEach(row => {
+    const tr = document.createElement("tr");
+    tr.innerHTML = `<td>${row[0]}</td><td>${row[1]}</td>`;
+    tbody.appendChild(tr);
+  });
+
+  document.getElementById("status").textContent =
+    `Done. ${output.length - 1} daily records were generated.`;
+});
+</script>
+</body>
+</html>
